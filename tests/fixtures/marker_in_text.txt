@@ -1,0 +1,10 @@
+# Documentation
+<<<<<<<<
+======== title
+>>>>>>>>
+  <<<<<<< indented is not a marker
+<<<<<<<no-space-is-not-a-marker
+|||||||no-space
+>>>>>>>no-space
+======= trailing text
+normal ending

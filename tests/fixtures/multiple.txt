@@ -1,0 +1,22 @@
+header line
+<<<<<<< HEAD
+ours 1
+=======
+theirs 1
+>>>>>>> branch-a
+middle text 1
+middle text 2
+<<<<<<< HEAD
+ours 2a
+ours 2b
+=======
+theirs 2
+>>>>>>> branch-b
+between 2 and 3
+<<<<<<< HEAD
+ours 3
+=======
+theirs 3a
+theirs 3b
+>>>>>>> branch-c
+footer line

@@ -1,0 +1,7 @@
+line 1
+<<<<<<< HEAD
+our change
+=======
+their change
+>>>>>>> feature
+line 2

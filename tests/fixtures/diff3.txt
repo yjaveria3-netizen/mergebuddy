@@ -1,0 +1,9 @@
+before
+<<<<<<< HEAD
+our version
+||||||| merged common ancestors
+base version
+=======
+their version
+>>>>>>> incoming
+after

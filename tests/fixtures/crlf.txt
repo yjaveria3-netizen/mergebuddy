@@ -1,0 +1,7 @@
+alpha
+<<<<<<< HEAD
+ours crlf
+=======
+theirs crlf
+>>>>>>> feature/win
+omega

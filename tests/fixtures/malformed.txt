@@ -1,0 +1,6 @@
+first line
+<<<<<<< HEAD
+unclosed ours
+=======
+unclosed theirs
+missing end marker
