@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from enum import Enum, auto
+from typing import TextIO
 
 from mergebuddy.models import Conflict, ParsedFile, Text
 
@@ -34,21 +36,50 @@ class _State(Enum):
     IN_THEIRS = auto()
 
 
-def _split_lines_keepends(text: str) -> list[str]:
-    """Split text on '\\n' only, preserving exact line endings ('\\n' or '\\r\\n')."""
+def _iter_lines_keepends(text: str) -> Iterator[str]:
+    """Yield lines split strictly on '\\n', preserving '\\r\\n' and '\\n'."""
     if not text:
-        return []
-    lines: list[str] = []
+        return
     start = 0
     length = len(text)
     while start < length:
         idx = text.find("\n", start)
         if idx == -1:
-            lines.append(text[start:])
+            yield text[start:]
             break
-        lines.append(text[start : idx + 1])
+        yield text[start : idx + 1]
         start = idx + 1
-    return lines
+
+
+def _iter_file_lines(file_obj: TextIO, chunk_size: int = 65536) -> Iterator[str]:
+    """Stream lines from an open text file split strictly on '\\n'."""
+    buf = ""
+    while True:
+        chunk = file_obj.read(chunk_size)
+        if not chunk:
+            break
+        buf += chunk
+        start = 0
+        while True:
+            idx = buf.find("\n", start)
+            if idx == -1:
+                buf = buf[start:]
+                break
+            yield buf[start : idx + 1]
+            start = idx + 1
+    if buf:
+        yield buf
+
+
+def _contains_null_byte(path_str: str, chunk_size: int = 65536) -> bool:
+    """Return True if a file contains any null byte, reading in binary chunks."""
+    with open(path_str, "rb") as raw_file:
+        while True:
+            chunk = raw_file.read(chunk_size)
+            if not chunk:
+                return False
+            if b"\x00" in chunk:
+                return True
 
 
 def _strip_line_ending(line: str) -> str:
@@ -69,11 +100,9 @@ def _match_labeled_marker(content: str, marker: str) -> str | None:
     return None
 
 
-def parse_text(text: str, path: str = "") -> ParsedFile:
-    """Parse git merge conflict markers from a string into a ParsedFile."""
-    newline = "\r\n" if "\r\n" in text else "\n"
-    lines = _split_lines_keepends(text)
-
+def _parse_lines(lines: Iterable[str], path: str = "") -> ParsedFile:
+    """Run the conflict state machine over an iterable of lines with endings."""
+    has_crlf = False
     state = _State.NORMAL
     parts: list[Text | Conflict] = []
     normal_lines: list[str] = []
@@ -81,9 +110,13 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
     base: list[str] | None = None
     theirs: list[str] = []
     ours_label = ""
+    base_label = ""
     start_line = 0
 
     for line_num, line in enumerate(lines, start=1):
+        if not has_crlf and line.endswith("\r\n"):
+            has_crlf = True
+
         content = _strip_line_ending(line)
 
         ours_match = _match_labeled_marker(content, "<<<<<<<")
@@ -101,6 +134,7 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
             base = None
             theirs = []
             ours_label = ours_match
+            base_label = ""
             start_line = line_num
             continue
 
@@ -113,6 +147,7 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
                 )
             state = _State.IN_BASE
             base = []
+            base_label = base_match
             continue
 
         if content == "=======":
@@ -139,6 +174,8 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
                     ours_label=ours_label,
                     theirs_label=theirs_match,
                     start_line=start_line,
+                    base_label=base_label,
+                    end_newline=line.endswith(("\n", "\r\n")),
                 )
             )
             state = _State.NORMAL
@@ -146,6 +183,7 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
             base = None
             theirs = []
             ours_label = ""
+            base_label = ""
             start_line = 0
             continue
 
@@ -168,26 +206,33 @@ def parse_text(text: str, path: str = "") -> ParsedFile:
     if normal_lines:
         parts.append(Text(lines=normal_lines))
 
-    return ParsedFile(path=path, parts=parts, newline=newline)
+    return ParsedFile(
+        path=path,
+        parts=parts,
+        newline="\r\n" if has_crlf else "\n",
+    )
+
+
+def parse_text(text: str, path: str = "") -> ParsedFile:
+    """Parse git merge conflict markers from a string into a ParsedFile."""
+    return _parse_lines(_iter_lines_keepends(text), path=path)
 
 
 def parse_file(path: str) -> ParsedFile:
     """Read a UTF-8 text file with exact line endings and parse conflict markers."""
     path_str = str(path)
-    try:
-        with open(path_str, newline="", encoding="utf-8") as f:
-            text = f.read()
-    except UnicodeDecodeError as exc:
-        raise FileDecodeError(
-            f"Cannot decode '{path_str}' as UTF-8 text: {exc}"
-        ) from exc
-
-    if "\x00" in text:
+    if _contains_null_byte(path_str):
         raise BinaryFileError(
             f"Cannot parse binary file '{path_str}': null byte detected"
         )
 
-    return parse_text(text, path=path_str)
+    try:
+        with open(path_str, newline="", encoding="utf-8") as f:
+            return _parse_lines(_iter_file_lines(f), path=path_str)
+    except UnicodeDecodeError as exc:
+        raise FileDecodeError(
+            f"Cannot decode '{path_str}' as UTF-8 text: {exc}"
+        ) from exc
 
 
 def has_conflicts(parsed: ParsedFile) -> bool:

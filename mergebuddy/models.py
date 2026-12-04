@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -15,6 +15,8 @@ class Conflict:
     ours_label: str
     theirs_label: str
     start_line: int
+    base_label: str = field(default="", compare=False)
+    end_newline: bool = field(default=True, compare=False)
 
 
 @dataclass

@@ -257,3 +257,61 @@ def test_parse_file_rejects_invalid_utf8(tmp_path: Path) -> None:
 
     with pytest.raises(FileDecodeError):
         parse_file(str(bad_utf8))
+
+
+def test_parse_file_empty_file(tmp_path: Path) -> None:
+    empty_file = tmp_path / "empty.txt"
+    empty_file.write_bytes(b"")
+
+    parsed = parse_file(str(empty_file))
+    assert parsed == ParsedFile(path=str(empty_file), parts=[], newline="\n")
+    assert has_conflicts(parsed) is False
+
+
+def test_parse_file_binary_with_invalid_utf8_raises_binary_error(tmp_path: Path) -> None:
+    png_like = tmp_path / "image.png"
+    png_like.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe\x00\x00IHDR")
+
+    with pytest.raises(BinaryFileError):
+        parse_file(str(png_like))
+
+
+def test_parse_file_huge_file_and_crlf_across_chunk_boundary(tmp_path: Path) -> None:
+    huge = tmp_path / "huge.txt"
+    # Craft prefix so a '\r\n' straddles the 65536-byte read chunk boundary.
+    line_payload = "x" * 62 + "\r\n"  # 64 bytes per line
+    prefix = (line_payload * 1023) + ("y" * 63) + "\r\n"
+    assert prefix.encode("utf-8")[65535:65537] == b"\r\n"
+
+    extra_lines = "z\r\n" * 50000
+    conflict_block = "<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> side\r\n"
+    full_text = prefix + extra_lines + conflict_block
+    huge.write_bytes(full_text.encode("utf-8"))
+
+    parsed = parse_file(str(huge))
+    assert parsed.newline == "\r\n"
+    assert has_conflicts(parsed) is True
+    assert len(parsed.parts) == 2
+    assert isinstance(parsed.parts[0], Text)
+    assert len(parsed.parts[0].lines) == 1024 + 50000
+    assert parsed.parts[0].lines[1023] == ("y" * 63) + "\r\n"
+    assert parsed.parts[1] == Conflict(
+        ours=["ours\r\n"],
+        theirs=["theirs\r\n"],
+        base=None,
+        ours_label="HEAD",
+        theirs_label="side",
+        start_line=1024 + 50000 + 1,
+    )
+
+
+def test_parse_file_windows_path_with_spaces(tmp_path: Path) -> None:
+    sub = tmp_path / "folder with spaces"
+    sub.mkdir()
+    target = sub / "my file.txt"
+    target.write_bytes(b"<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n")
+
+    win_path = f"{sub}\\my file.txt"
+    parsed = parse_file(win_path)
+    assert parsed.path == win_path
+    assert has_conflicts(parsed) is True
